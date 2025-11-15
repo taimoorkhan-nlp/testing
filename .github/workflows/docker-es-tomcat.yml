@@ -1,0 +1,86 @@
+name: Build and Test Elasticsearch–Tomcat–Kibana Stack
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build-test:
+    runs-on: ubuntu-latest
+
+    steps:
+      # 1. Checkout code
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      # 2. Set up Docker Buildx
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      # 3. Build Docker image
+      - name: Build Docker Image
+        run: |
+          docker build -t stack-combined .
+
+      # 4. Run container in background
+      - name: Run container
+        run: |
+          docker run -d \
+            -p 8585:8585 \
+            -p 9595:9595 \
+            -p 6565:6565 \
+            --name stack \
+            stack-combined
+
+      # 5. Wait for Elasticsearch to start
+      - name: Wait for Elasticsearch to become ready
+        run: |
+          echo "Waiting for Elasticsearch on port 9595..."
+          for i in {1..30}; do
+            if curl -s http://localhost:9595 >/dev/null; then
+              echo "Elasticsearch is ready!"
+              exit 0
+            fi
+            echo "Still waiting..."
+            sleep 5
+          done
+          echo "ERROR: Elasticsearch did not become ready in time."
+          docker logs stack
+          exit 1
+
+      # 6. Validate indices created by es-bootstrap.sh
+      - name: Validate Elasticsearch Indices
+        run: |
+          echo "Checking if 'clindex' exists..."
+          curl -XGET "http://localhost:9595/_cat/indices?v"
+
+          curl -XGET "http://localhost:9595/clindex?pretty"
+
+      # 7. Print container logs (for debugging)
+      - name: Show container logs
+        if: always()
+        run: docker logs stack
+
+      # 8. Stop container
+      - name: Stop running container
+        if: always()
+        run: docker stop stack
+
+      # 9. Remove container
+      - name: Remove container
+        if: always()
+        run: docker rm stack
+
+      # 10. OPTIONAL: Push to GitHub Container Registry
+      # - name: Log into GHCR
+      #   uses: docker/login-action@v3
+      #   with:
+      #     registry: ghcr.io
+      #     username: ${{ github.actor }}
+      #     password: ${{ secrets.GITHUB_TOKEN }}
+      #
+      # - name: Push image
+      #   run: |
+      #     docker tag stack-combined ghcr.io/${{ github.repository_owner }}/stack-combined:latest
+      #     docker push ghcr.io/${{ github.repository_owner }}/stack-combined:latest
